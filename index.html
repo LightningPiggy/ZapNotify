@@ -44,7 +44,8 @@
   }
 
   .QR {
-    width: 20%;
+    width: 200px;
+    height: 200px;
   }
 
   #overlay {
@@ -53,21 +54,75 @@
     left: 0;
     width: 100%;
     height: 100%;
-    background-color: rgba(255, 64, 128, 0.95); /* Semi-transparent background */
+    background: linear-gradient(135deg, rgba(255, 64, 128, 0.96), rgba(251, 220, 5, 0.92));
     display: none;
+    flex-direction: column;
     justify-content: center;
     align-items: center;
     z-index: 9999; /* Ensure the overlay appears on top of other content */
+    padding: 24px;
+    box-sizing: border-box;
   }
-  
+
+  #overlay-pig {
+    font-size: 96px;
+    line-height: 1;
+    margin-bottom: 12px;
+    display: inline-block;
+  }
+
   #overlay-message {
-    font-size: 64px;
+    font-size: 48px;
     font-weight: bold;
-    color: black;
+    color: #ffffff;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    max-width: 90%;
+  }
+
+  #overlay-comment {
+    font-size: 28px;
+    font-weight: 600;
+    color: #ffffff;
+    margin-top: 16px;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    max-width: 90%;
+  }
+
+  /* Confetti canvas sits above the overlay */
+  #confetti {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 10000;
+    pointer-events: none;
+    display: none;
+  }
+
+  @keyframes oinkPop {
+    0%   { transform: scale(0.3); opacity: 0; }
+    55%  { transform: scale(1.12); opacity: 1; }
+    75%  { transform: scale(0.95); }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  .oink-pop { animation: oinkPop 0.55s cubic-bezier(0.18, 0.89, 0.32, 1.28) both; }
+
+  @keyframes oinkWiggle {
+    0%, 100% { transform: rotate(-9deg) translateY(0); }
+    25%      { transform: rotate(9deg) translateY(-6px); }
+    50%      { transform: rotate(-6deg) translateY(0); }
+    75%      { transform: rotate(6deg) translateY(-4px); }
+  }
+  #overlay-pig { animation: oinkWiggle 0.7s ease-in-out infinite; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .oink-pop { animation: none; }
+    #overlay-pig { animation: none; }
   }
 
   #notificationarea {
-     color: white;
+     color: gray;
   }
 
   #donations {
@@ -76,186 +131,278 @@
 </style>
 </head>
 <body>
-  <div id="overlay"><div id='overlay-message'></div></div>
-      
+  <div id="overlay">
+    <div class="oink-pop" id="overlay-pop">
+      <div id="overlay-pig">🐽</div>
+      <div id="overlay-message"></div>
+      <div id="overlay-comment"></div>
+    </div>
+  </div>
+  <canvas id="confetti"></canvas>
 
   <img class="logo" src="logo.svg"/>
   <button id="myButton">Click to activate audio and visual notifications!</button>
-  <a href="lightning:LNURL1DP68GURN8GHJ7ER9D4HJUMRWWP5KWEME9E3K7MF0D3H82UNVWQHNVKN8FFE85WY0TEP" class="text-secondary"><img class="QR" src="QR.png"/></a>
-  <a href="lightning:oink@demo.lnpiggy.com" class="text-secondary"><h2>oink@demo.lnpiggy.com</h2></a>
+  <a href="lightning:oink@lightningpiggy.com" class="text-secondary"><div id="qr" class="QR" style="margin: 0 auto;"></div></a>
+  <a href="lightning:oink@lightningpiggy.com" class="text-secondary"><h2>oink@lightningpiggy.com</h2></a>
   <div id="donations">
   <h1>Send some Bitcoin to hear the Oinks!</h1>
   </div>
-  <!-- Audio permission: <div id="audiopermission">Unknown</div> -->
-  <div id="notificationarea">New donation: <div id="notification">Empty</div></div>
-  <audio id="notificationSound" src="Pig-Oinking-www.fesliyanstudios.com.mp3"></audio> <!-- Replace "notification_sound.mp3" with the path to your audio file -->
-  
-  
+  <div id="notificationarea"><div id="notification"></div></div>
+  <audio id="notificationSound" src="Pig-Oinking-www.fesliyanstudios.com.mp3"></audio>
+
+  <!-- Dynamic QR generation (no stale QR.png to maintain) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script>
-    const apiUrl = "wss://demo.lnpiggy.com/api/v1/ws/1c1077016ce746b6beae47c5890a8422";
+    // ---------------------------------------------------------------------
+    // Configuration - change these for your own wallet / server.
+    // The Invoice/Read key is read-only (it can see incoming payments but
+    // cannot spend), so it is safe to expose in a client-side page.
+    // ---------------------------------------------------------------------
+    const LNBITS_HOST = "lnbits.lightningpiggy.com";
+    const READ_KEY = "ed6438475ede36f8111a942fd415f7a1";
+    const LIGHTNING_ADDRESS = "oink@lightningpiggy.com";
+    // bech32 LNURL for the pay link (encodes the lightning address's
+    // .well-known/lnurlp endpoint). The LNURL form is the most universally
+    // scannable "pay" format across Lightning wallets.
+    const LNURL = "LNURL1DP68GURN8GHJ7MRFVA58GMNFDENHQ6T8VAUJUCM0D5HJUAM9D3KZ66MWDAMKUTMVDE6HYMRS9AHKJMNTHY5ZGV";
+
+    const apiUrl = "wss://" + LNBITS_HOST + "/api/v1/ws/" + READ_KEY;
+    const OVERLAY_MS = 8000;
+
     let notificationsActive = false;
     let socket = null;
+    let reconnectDelay = 1000;
+    let reconnectTimer = null;
 
-    // Function to poll the URL for data
+    // Render the donation QR from the LNURL (with lightning: prefix so phone
+    // cameras route it to a wallet rather than treating it as text).
+    try {
+      new QRCode(document.getElementById("qr"), {
+        text: "lightning:" + LNURL,
+        width: 200,
+        height: 200,
+        colorDark: "#000000",
+        colorLight: "#ffffff",
+        correctLevel: QRCode.CorrectLevel.M,
+      });
+    } catch (e) {
+      console.error("QR render failed", e);
+    }
+
+    // --- WebSocket connection with auto-reconnect ------------------------
     function listenWebsocket(url) {
       socket = new WebSocket(url);
 
-      socket.onopen = function(e) {
+      socket.onopen = function () {
         console.log("[open] Connection established");
+        reconnectDelay = 1000;
         changeMode(true);
       };
-      
-      socket.onmessage = function(event) {
-        console.log(`[message] Data received from server: ${event.data}`);
-	// Example data: {"wallet_balance": 4936, "payment": {"checking_id": "037c1438b20ef4729b1d3dc252c2809dc2a2a2e641c7fb99fe4324e182f356b3", "pending": false, "amount": 1000000, "fee": 0, "memo": "zap2oink", "time": 1711226003, "bolt11": "lnbc10u1pjl70ynsp5mswj2j4ye2re60ufuh8pk62ffpw705d6676r4v33pg7866zr549spp5qd7pgw9jpm689xca8hp99s5qnhp29ghxg8rlhx07gvjwrqhn26eshp58ju5l0n4ykrc2q4shxp7lkurqj4pumlttzc53ts8n6xwnyzlh22sxqzjccqpjrzjqta942048v7qxh5x7pxwplhmtwfl0f25cq23jh87rhx7lgrwwvv86r90guqqnwgqqqqqqqqqqqqqqpcqyg9qxpqysgqvujxrahg2l48h8aredqsesqst3twfmpeemydg6ng9a24ykep25d4e6qjpvnutpedvwpfpqw36a5fwkq90nryzuaduhzq0ruz9snqlccqq9renr", "preimage": "0000000000000000000000000000000000000000000000000000000000000000", "payment_hash": "037c1438b20ef4729b1d3dc252c2809dc2a2a2e641c7fb99fe4324e182f356b3", "expiry": 1711226603.0, "extra": {"tag": "lnurlp", "link": "TkjgaB", "extra": "1000000", "comment": ["yes"], "lnaddress": "oink@demo.lnpiggy.com"}, "wallet_id": "c9168d53aa5942858354249f39f18de4", "webhook": null, "webhook_status": null}}
-	const jsonData = parseJSON(event.data);
-        if (typeof jsonData !== 'object' || jsonData === null) {
-          console.error('Invalid JSON data. Expected an object.');
-          return null;
-        }
-        if (!jsonData.hasOwnProperty('payment')) {
-          console.error('No "payment" key found in the JSON object.');
-          return null;
-        }
 
-	const amount = getAmountFromJSON(jsonData.payment);
-        if (amount !== null) {
-          console.log('Amount:', amount);
+      socket.onmessage = function (event) {
+        console.log("[message] " + event.data);
+        const data = parseJSON(event.data);
+        if (!data || typeof data !== "object" || !data.payment) return;
+        const amount = getAmountFromJSON(data.payment);
+        if (amount === null) return;
+        let comment = "";
+        if (data.payment.extra) comment = normaliseComment(data.payment.extra.comment);
+        displayNotification();
+        celebrate(amount, comment);
+      };
+
+      socket.onclose = function (event) {
+        console.log("[close] code=" + event.code);
+        if (notificationsActive) {
+          // Unexpected drop while active - auto-reconnect with backoff
+          changeMode(true, "Reconnecting…");
+          reconnectTimer = setTimeout(function () { listenWebsocket(apiUrl); }, reconnectDelay);
+          reconnectDelay = Math.min(reconnectDelay * 2, 30000);
         } else {
-          console.log('Failed to get amount from JSON data.');
-          return null;
+          changeMode(false);
         }
-
-	let comment = "";
-        if (jsonData.payment.hasOwnProperty('extra')) {
-          console.log('"extra" key found in the JSON.payment object.');
-          comment = getCommentFromJSON(jsonData.payment.extra);
-        }
-
-	displayNotification("Payment came in!");
-        displayHelloOverlay(amount, comment);
-      };
-      
-      socket.onclose = function(event) {
-        if (event.wasClean) {
-          console.log(`[close] Connection closed cleanly, code=${event.code} reason=${event.reason}`);
-        } else {
-          // e.g. server process killed or network down
-          // event.code is usually 1006 in this case
-          console.log('[close] Connection died');
-        }
-        changeMode(false);
       };
 
-      socket.onerror = function(error) {
-        console.error(`[websocket error]`);
+      socket.onerror = function () {
+        console.error("[websocket error]");
       };
-
     }
 
-    function parseJSON(thirdField) {
-      try {
-        return JSON.parse(thirdField);
-      } catch (error) {
-        console.error('Error parsing JSON from the third field:', error);
-        return null;
-      }
+    function parseJSON(str) {
+      try { return JSON.parse(str); }
+      catch (e) { console.error("Error parsing JSON:", e); return null; }
     }
 
-   function getCommentFromJSON(jsonData) {
-      // Check if the "amount" key exists in the JSON object
-      if (!jsonData.hasOwnProperty('comment')) {
-        console.error('No "comment" key found in the JSON object.');
-        return null;
-      }
-    
-      // Get the value of the "amount" key
-      return jsonData.comment;
+    // LNbits sends comment as a string or an array of strings
+    function normaliseComment(c) {
+      if (Array.isArray(c)) return c.join(" ");
+      return c == null ? "" : String(c);
     }
 
-
-    function getAmountFromJSON(jsonData) {
-      // Check if the "amount" key exists in the JSON object
-      if (!jsonData.hasOwnProperty('amount')) {
-        console.error('No "amount" key found in the JSON object.');
+    function getAmountFromJSON(payment) {
+      if (typeof payment.amount !== "number") {
+        console.error('Invalid or missing "amount".');
         return null;
       }
-    
-      // Get the value of the "amount" key
-      const amountValue = jsonData.amount;
-    
-      // Check if the value is valid
-      if (typeof amountValue !== 'number') {
-        console.error('Invalid value for "amount". Expected a number.');
-        return null;
-      }
-    
-      // Return the amount value
-      return amountValue/1000;
+      return Math.round(payment.amount / 1000); // msat -> sat
     }
 
-    function displayHelloOverlay(amount, comment) {
-      const message = document.getElementById("overlay-message");
-      message.innerHTML = 'Oink! Wow, ' + amount + ' satoshis, thank you so much!';
-      if (comment !== null && comment.length > 0) {
-        message.innerHTML += '<br/><br/>Comment:</br>' + comment;
-      }
-      
-      const overlay = document.getElementById("overlay");
+    function escapeHtml(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+
+    function formatSats(n) {
+      try { return Number(n).toLocaleString(); } catch (e) { return String(n); }
+    }
+
+    // --- Celebration: overlay + confetti, queued so rapid zaps don't clash -
+    var overlayQueue = [];
+    var overlayShowing = false;
+
+    function celebrate(amount, comment) {
+      overlayQueue.push({ amount: amount, comment: comment });
+      if (!overlayShowing) showNextOverlay();
+    }
+
+    function showNextOverlay() {
+      if (overlayQueue.length === 0) { overlayShowing = false; return; }
+      overlayShowing = true;
+      var item = overlayQueue.shift();
+
+      var msg = document.getElementById("overlay-message");
+      var commentEl = document.getElementById("overlay-comment");
+      var pop = document.getElementById("overlay-pop");
+      msg.textContent = "Oink! Wow, " + formatSats(item.amount) + " sats - thank you so much!";
+      // Comment is set via textContent (no innerHTML) to avoid XSS from
+      // attacker-controlled zap comments.
+      commentEl.textContent = item.comment ? "“" + item.comment + "”" : "";
+
+      var overlay = document.getElementById("overlay");
       overlay.style.display = "flex";
-    
-      // remove the overlay
-      setTimeout(() => {
-        const overlay = document.getElementById("overlay");
+      replayPop(pop);
+      launchConfetti(Math.min(400, 140 + Math.round(item.amount / 50)));
+
+      setTimeout(function () {
         overlay.style.display = "none";
-      }, 10000);
-    }
-    
-    // Function to display notification
-    function displayNotification(message) {
-      const notificationDiv = document.getElementById("notification");
-      notificationDiv.innerText = message;
-
-      const notificationSound = document.getElementById("notificationSound");
-      notificationSound.play();
-
+        setTimeout(showNextOverlay, 400);
+      }, OVERLAY_MS);
     }
 
-    // Function to handle the button click event
-    function buttonClickHandler(event) {
+    function replayPop(el) {
+      el.style.animation = "none";
+      void el.offsetWidth; // force reflow so the animation restarts
+      el.style.animation = "";
+    }
+
+    // --- Self-contained canvas confetti (no dependency) ------------------
+    var confettiCanvas = document.getElementById("confetti");
+    var cctx = confettiCanvas.getContext("2d");
+    var confettiParticles = [];
+    var confettiRAF = null;
+    var CONFETTI_COLORS = ["#EC008C", "#FBDC05", "#ffffff", "#FF7AC6", "#FFE45C", "#FF4081"];
+    var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function resizeConfetti() {
+      confettiCanvas.width = window.innerWidth;
+      confettiCanvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", resizeConfetti);
+
+    function launchConfetti(count) {
+      if (reducedMotion) return;
+      resizeConfetti();
+      confettiCanvas.style.display = "block";
+      var w = confettiCanvas.width;
+      for (var i = 0; i < count; i++) {
+        confettiParticles.push({
+          x: Math.random() * w,
+          y: -20 - Math.random() * (confettiCanvas.height * 0.3),
+          w: 6 + Math.random() * 8,
+          h: 8 + Math.random() * 12,
+          color: CONFETTI_COLORS[(Math.random() * CONFETTI_COLORS.length) | 0],
+          vx: -2.5 + Math.random() * 5,
+          vy: 2 + Math.random() * 4,
+          rot: Math.random() * Math.PI * 2,
+          vr: -0.25 + Math.random() * 0.5,
+        });
+      }
+      if (!confettiRAF) confettiRAF = requestAnimationFrame(stepConfetti);
+    }
+
+    function stepConfetti() {
+      cctx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+      for (var i = confettiParticles.length - 1; i >= 0; i--) {
+        var p = confettiParticles[i];
+        p.vy += 0.08; p.vx *= 0.99;
+        p.x += p.vx; p.y += p.vy; p.rot += p.vr;
+        if (p.y > confettiCanvas.height + 40) { confettiParticles.splice(i, 1); continue; }
+        cctx.save();
+        cctx.translate(p.x, p.y); cctx.rotate(p.rot);
+        cctx.fillStyle = p.color;
+        cctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        cctx.restore();
+      }
+      if (confettiParticles.length > 0) {
+        confettiRAF = requestAnimationFrame(stepConfetti);
+      } else {
+        confettiRAF = null;
+        confettiCanvas.style.display = "none";
+      }
+    }
+
+    function displayNotification() {
+      var sound = document.getElementById("notificationSound");
+      try {
+        sound.currentTime = 0;
+        var p = sound.play();
+        if (p && p.catch) p.catch(function () {});
+      } catch (e) {}
+    }
+
+    function buttonClickHandler() {
       if (!notificationsActive) {
-        document.getElementById('myButton').textContent = 'Connecting websocket...';
+        document.getElementById("myButton").textContent = "Connecting websocket...";
+        // Unlock audio within the user gesture
+        var sound = document.getElementById("notificationSound");
+        try {
+          var pr = sound.play();
+          if (pr && pr.then) pr.then(function () { sound.pause(); sound.currentTime = 0; }).catch(function () {});
+        } catch (e) {}
+        notificationsActive = true; // so an immediate close triggers reconnect
         listenWebsocket(apiUrl);
       } else {
-        document.getElementById('myButton').textContent = 'Closing websocket...';
-        socket.close();
+        notificationsActive = false;
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        document.getElementById("myButton").textContent = "Closing websocket...";
+        if (socket) { try { socket.close(); } catch (e) {} }
       }
     }
 
-    function changeMode(active) {
-      const donationsDiv = document.getElementById('donations');
-      donationsDiv.style.display = (active ? "block" : "none");
-      const myButton = document.getElementById('myButton');
-      myButton.textContent = (active ? 'Oink Notifications Are Active! Volume up!' : 'Click to activate audio and visual notifications again!');
+    function changeMode(active, statusOverride) {
+      document.getElementById("donations").style.display = active ? "block" : "none";
+      var btn = document.getElementById("myButton");
+      btn.textContent = statusOverride
+        ? statusOverride
+        : (active ? "Oink Notifications Are Active! Volume up!" : "Click to activate audio and visual notifications again!");
       notificationsActive = active;
     }
 
-    // Attach the click event listener to the button
-    const myButton = document.getElementById('myButton');
-    myButton.addEventListener('click', buttonClickHandler);
+    document.getElementById("myButton").addEventListener("click", buttonClickHandler);
 
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/service-worker.js')
-          .then(registration => {
-            console.log('Service worker registered:', registration);
-          })
-          .catch(error => {
-            console.error('Service worker registration failed:', error);
-          });
+    // Tap the overlay to dismiss early
+    document.getElementById("overlay").addEventListener("click", function () {
+      document.getElementById("overlay").style.display = "none";
+    });
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("/service-worker.js")
+          .then(function (r) { console.log("Service worker registered:", r); })
+          .catch(function (e) { console.error("Service worker registration failed:", e); });
       });
     }
-
   </script>
 </body>
 </html>
