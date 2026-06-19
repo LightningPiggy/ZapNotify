@@ -154,7 +154,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script>
     // ---------------------------------------------------------------------
-    // Configuration — change these for your own wallet / server.
+    // Configuration - change these for your own wallet / server.
     // The Invoice/Read key is read-only (it can see incoming payments but
     // cannot spend), so it is safe to expose in a client-side page.
     // ---------------------------------------------------------------------
@@ -214,7 +214,7 @@
       socket.onclose = function (event) {
         console.log("[close] code=" + event.code);
         if (notificationsActive) {
-          // Unexpected drop while active — auto-reconnect with backoff
+          // Unexpected drop while active - auto-reconnect with backoff
           changeMode(true, "Reconnecting…");
           reconnectTimer = setTimeout(function () { listenWebsocket(apiUrl); }, reconnectDelay);
           reconnectDelay = Math.min(reconnectDelay * 2, 30000);
@@ -274,7 +274,7 @@
       var msg = document.getElementById("overlay-message");
       var commentEl = document.getElementById("overlay-comment");
       var pop = document.getElementById("overlay-pop");
-      msg.textContent = "Oink! Wow, " + formatSats(item.amount) + " sats — thank you so much!";
+      msg.textContent = "Oink! Wow, " + formatSats(item.amount) + " sats - thank you so much!";
       // Comment is set via textContent (no innerHTML) to avoid XSS from
       // attacker-controlled zap comments.
       commentEl.textContent = item.comment ? "“" + item.comment + "”" : "";
